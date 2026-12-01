@@ -26,9 +26,56 @@ const text = (max = 200) => z.string().trim().max(max);
 const required = (label: string, max = 200) => text(max).min(1, `${label} is required.`);
 const yesNo = z.enum(["yes", "no", "unsure"], { message: "Please choose an option." });
 
+// Fields whose values are not human-typed text, so the link scan skips them.
+const NON_TEXT_FIELDS = new Set(["company_website", "form_started_at", "cf-turnstile-response", "consent"]);
+const URL_PATTERN = /https?:\/\/|www\./i;
+// No human fills in these forms this fast; bots submit almost instantly.
+const MIN_FILL_MS = 3000;
+
 function isSpam(formData: FormData) {
   // Honeypot: real people never see or fill the "company_website" field.
-  return String(formData.get("company_website") ?? "").length > 0;
+  if (String(formData.get("company_website") ?? "").length > 0) return true;
+
+  // Link stuffing: bots paste a URL into every text box (e.g. a Nov 2026 tour
+  // request whose name, organization, and message were all the same link).
+  // Real names, organizations, and notes don't contain URLs.
+  for (const [key, value] of formData.entries()) {
+    if (typeof value !== "string" || key.startsWith("$") || NON_TEXT_FIELDS.has(key)) continue;
+    if (URL_PATTERN.test(value)) return true;
+  }
+
+  // Speed check: FormGuard stamps the form when it renders. A missing or
+  // unparseable stamp never blocks — only an impossibly fast submit does.
+  const started = Number(formData.get("form_started_at"));
+  if (Number.isFinite(started) && started > 0 && Date.now() - started < MIN_FILL_MS) return true;
+
+  return false;
+}
+
+// Cloudflare Turnstile verification, enforced only when a real secret key is
+// configured. With no keys the widget never renders and this always passes.
+async function turnstileOk(formData: FormData): Promise<boolean> {
+  const secret = process.env.TURNSTILE_SECRET_KEY;
+  if (!secret) return true;
+  const token = String(formData.get("cf-turnstile-response") ?? "");
+  if (!token) return false;
+  try {
+    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ secret, response: token }),
+    });
+    const data = (await res.json()) as { success?: boolean };
+    return data.success === true;
+  } catch {
+    return false;
+  }
+}
+
+// A submission that trips any bot check is dropped silently with a fake
+// success, so bots can't tell they were filtered and nothing is delivered.
+async function isBot(formData: FormData): Promise<boolean> {
+  return isSpam(formData) || !(await turnstileOk(formData));
 }
 
 const referralSchema = z.object({
@@ -54,7 +101,7 @@ const referralSchema = z.object({
 });
 
 export async function submitReferral(_prev: FormState, formData: FormData): Promise<FormState> {
-  if (isSpam(formData)) return { status: "success" };
+  if (await isBot(formData)) return { status: "success" };
 
   const parsed = referralSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) {
@@ -185,7 +232,7 @@ function formatDate(iso: string) {
 }
 
 export async function submitTourRequest(_prev: FormState, formData: FormData): Promise<FormState> {
-  if (isSpam(formData)) return { status: "success" };
+  if (await isBot(formData)) return { status: "success" };
 
   const raw = Object.fromEntries(formData);
   const parsed = tourSchema.safeParse(raw);

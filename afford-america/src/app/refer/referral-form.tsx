@@ -5,6 +5,7 @@ import { submitReferral, type FormState } from "@/app/actions";
 import { monthlyPackage } from "@/content/site";
 
 import { FormStatus, Honeypot, SelectField, TextArea, TextField, YesNoField } from "@/components/form-fields";
+import { FormGuard } from "@/components/form-guard";
 
 const initial: FormState = { status: "idle" };
 
@@ -138,6 +139,7 @@ export function ReferralForm({
         </label>
       </fieldset>
 
+      <FormGuard />
       <button
         type="submit"
         disabled={pending}

@@ -3,6 +3,7 @@
 import { useActionState, useState } from "react";
 import { submitTourRequest, type FormState } from "@/app/actions";
 import { FormStatus, Honeypot, SelectField, TextArea, TextField } from "@/components/form-fields";
+import { FormGuard } from "@/components/form-guard";
 
 const initial: FormState = { status: "idle" };
 
@@ -148,6 +149,7 @@ export function ContactForm({
       />
       <TextArea name="message"
               defaultValue={v.message} label="Message" hint="Optional" maxLength={1500} errors={e.message} />
+      <FormGuard />
       <button
         type="submit"
         disabled={pending}
